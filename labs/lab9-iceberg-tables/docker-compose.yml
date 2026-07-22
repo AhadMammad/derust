@@ -1,0 +1,86 @@
+# Lab 9 — Apache Iceberg tables on RustFS, catalogued in a Hive Metastore.
+#
+# Five services make a minimal lakehouse:
+#   rustfs         - S3 object storage (the warehouse; table files live here)
+#   mc             - MinIO client (creates the warehouse bucket, inspects objects)
+#   postgres       - backing database for the Hive Metastore
+#   hive-metastore - the catalog (schema + table locations) on thrift :9083
+#   spark          - Spark 3.5 + JupyterLab with the Iceberg + S3A jars baked in
+
+name: derust-lab9
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: derust-lab9-rustfs
+    hostname: rustfs
+    env_file:
+      - ./rustfs.env
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - data:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab9-mc
+    depends_on:
+      - rustfs
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@rustfs:9000
+
+  postgres:
+    image: postgres:16
+    container_name: derust-lab9-postgres
+    hostname: postgres
+    environment:
+      - POSTGRES_DB=metastore
+      - POSTGRES_USER=hive
+      - POSTGRES_PASSWORD=hivepw
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  hive-metastore:
+    image: derust/hive-metastore:local
+    build:
+      context: ../../images/hive-metastore
+    platform: linux/amd64   # apache/hive:3.1.3 is amd64 (emulated on Apple Silicon)
+    container_name: derust-lab9-hive-metastore
+    hostname: hive-metastore
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - SERVICE_NAME=metastore
+      - DB_DRIVER=postgres
+      - SERVICE_OPTS=-Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/metastore -Djavax.jdo.option.ConnectionUserName=hive -Djavax.jdo.option.ConnectionPassword=hivepw
+    ports:
+      - "9083:9083"   # metastore thrift
+
+  spark:
+    image: derust/spark-lakehouse:local
+    build:
+      context: ../../images/spark-lakehouse
+    container_name: derust-lab9-spark
+    hostname: spark
+    depends_on:
+      - rustfs
+      - hive-metastore
+    environment:
+      - JUPYTER_TOKEN=derust
+    ports:
+      - "8888:8888"   # JupyterLab
+    volumes:
+      - ./jobs:/home/jobs:ro
+      - ./notebooks:/home/jovyan/work
+
+volumes:
+  data:
+  pgdata:

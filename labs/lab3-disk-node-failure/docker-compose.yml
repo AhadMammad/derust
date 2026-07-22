@@ -1,0 +1,29 @@
+# Lab 3 — one RustFS node with four disks. We wipe a disk's shard and watch the
+# object survive (erasure decode) and then heal.
+
+name: derust-lab3
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: derust-lab3-rustfs
+    hostname: rustfs
+    env_file:
+      - ./rustfs.env
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - data:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab3-mc
+    depends_on:
+      - rustfs
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@rustfs:9000
+
+volumes:
+  data:

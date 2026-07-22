@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustFS Explained — S3-compatible distributed object storage</title>
+<style>
+  :root{
+    --bg:#0f172a; --panel:#111c33; --ink:#e5eaf3; --muted:#9fb0c9; --line:#22304d;
+    --accent:#38bdf8; --accent2:#a78bfa; --good:#34d399; --warn:#fbbf24; --bad:#f87171;
+    --code:#0b1120;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  a{color:var(--accent); text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{display:grid; grid-template-columns:260px 1fr; max-width:1200px; margin:0 auto; gap:0}
+  nav{
+    position:sticky; top:0; align-self:start; height:100vh; overflow:auto;
+    padding:26px 18px; border-right:1px solid var(--line); background:var(--panel);
+  }
+  nav h1{font-size:18px; margin:0 0 4px}
+  nav .sub{color:var(--muted); font-size:12px; margin-bottom:18px}
+  nav ol{list-style:none; padding:0; margin:0; counter-reset:s}
+  nav ol li{counter-increment:s; margin:2px 0}
+  nav ol li a{display:block; padding:5px 8px; border-radius:7px; color:var(--muted); font-size:13.5px}
+  nav ol li a:hover{background:#16233d; color:var(--ink); text-decoration:none}
+  nav ol li a::before{content:counter(s) ". "; color:var(--accent2)}
+  main{padding:38px 46px; max-width:900px}
+  header.hero{margin-bottom:26px}
+  header.hero h1{font-size:34px; margin:0 0 8px; letter-spacing:-.5px}
+  header.hero p{color:var(--muted); font-size:17px; margin:0}
+  section{margin:0 0 46px; padding-top:14px; border-top:1px solid var(--line)}
+  section:first-of-type{border-top:none}
+  h2{font-size:24px; margin:8px 0 6px}
+  h3{font-size:17px; margin:24px 0 6px; color:var(--accent)}
+  p{margin:10px 0}
+  .lead{font-size:17px; color:#cdd8ec}
+  code{background:var(--code); padding:2px 6px; border-radius:5px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13.5px; color:#a5f3fc}
+  pre{background:var(--code); border:1px solid var(--line); border-radius:10px; padding:14px 16px; overflow:auto}
+  pre code{background:none; padding:0; color:#cbe6ff}
+  .fig{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin:18px 0}
+  .fig svg{display:block; width:100%; height:auto}
+  .fig .cap{color:var(--muted); font-size:13px; margin-top:8px; text-align:center}
+  .cards{display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:14px 0}
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px}
+  .card b{color:var(--accent2)}
+  .note{border-left:3px solid var(--accent); background:#0d1a30; padding:10px 14px; border-radius:0 8px 8px 0; margin:14px 0; color:#cdd8ec}
+  .warn{border-left:3px solid var(--warn); background:#241f0d}
+  table{width:100%; border-collapse:collapse; margin:14px 0; font-size:14px}
+  th,td{border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top}
+  th{background:#16233d; color:var(--ink)}
+  td code{white-space:nowrap}
+  .pill{display:inline-block; font-size:11px; padding:2px 8px; border-radius:999px; background:#16233d; color:var(--accent); border:1px solid var(--line)}
+  .legend{display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; justify-content:center}
+  .legend span{display:inline-flex; align-items:center; gap:6px}
+  .sw{width:12px; height:12px; border-radius:3px; display:inline-block}
+  footer{color:var(--muted); font-size:13px; border-top:1px solid var(--line); padding-top:18px; margin-top:30px}
+  @media (max-width:820px){ .wrap{grid-template-columns:1fr} nav{position:static; height:auto} main{padding:24px} .cards{grid-template-columns:1fr} }
+  /* SVG text defaults */
+  text{fill:#dbe6fa; font-family:ui-monospace,Menlo,monospace; font-size:13px}
+  .lbl{fill:#9fb0c9; font-size:12px}
+  .tt{fill:#eaf2ff; font-weight:bold}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <h1>RustFS</h1>
+  <div class="sub">S3-compatible distributed object storage — how it works &amp; why</div>
+  <ol>
+    <li><a href="#why">Why object storage exists</a></li>
+    <li><a href="#arch">Architecture: nodes, disks &amp; erasure sets</a></li>
+    <li><a href="#objects">Objects, buckets &amp; keys</a></li>
+    <li><a href="#ec">Erasure coding &amp; durability</a></li>
+    <li><a href="#paths">The write &amp; read paths</a></li>
+    <li><a href="#fault">Fault tolerance &amp; self-healing</a></li>
+    <li><a href="#meta">Metadata &amp; consistency</a></li>
+    <li><a href="#interfaces">Interfaces: S3 API, console &amp; mc</a></li>
+    <li><a href="#features">Versioning, lifecycle &amp; policies</a></li>
+    <li><a href="#scale">Distributed deployment &amp; scaling out</a></li>
+    <li><a href="#limits">Limitations: when NOT to use it</a></li>
+    <li><a href="#lakehouse">Table formats &amp; the lakehouse</a></li>
+    <li><a href="#labmap">Concept → Lab map</a></li>
+  </ol>
+</nav>
+<main>
+  <header class="hero">
+    <h1>RustFS, explained</h1>
+    <p>A fact-based tour of S3-compatible distributed object storage — the ideas that matter, how they
+       actually work, and why each one exists. Every concept here has a matching hands-on lab.</p>
+  </header>
+
+  <!-- 1. WHY -->
+  <section id="why">
+    <h2>1. Why object storage exists</h2>
+    <p class="lead">Object storage keeps <b>enormous numbers of large, immutable blobs</b> — images,
+      backups, logs, Parquet files, model weights — reliably and cheaply, reachable over a simple
+      <b>HTTP API</b> from anywhere.</p>
+    <p>It is a deliberately different shape from the two older storage models:</p>
+    <div class="cards">
+      <div class="card"><b>Not a filesystem.</b> There is no directory tree to walk, no rename, no
+        in-place edit, no POSIX locking. An object is written whole and read whole, addressed by a flat
+        <b>key</b>.</div>
+      <div class="card"><b>Not a block device.</b> You don't get raw sectors to put a database on; you
+        get a <code>PUT</code>/<code>GET</code>/<code>DELETE</code> API over the network.</div>
+      <div class="card"><b>Built for scale-out.</b> Capacity and throughput grow by adding commodity
+        nodes and disks, not by buying a bigger filer.</div>
+      <div class="card"><b>Durable by software.</b> Disks and machines fail constantly; durability comes
+        from spreading redundant, coded data across many of them — not from expensive hardware.</div>
+      <div class="card"><b>The S3 API is the lingua franca.</b> Amazon S3's HTTP dialect became the de
+        facto standard; countless tools speak it. RustFS implements it, so that whole ecosystem works.</div>
+      <div class="card"><b>Cheap at rest, huge in aggregate.</b> Tuned for a modest number of large
+        objects and high streaming throughput — the storage layer under data lakes and AI pipelines.</div>
+    </div>
+    <div class="note">If you need low-latency random <em>updates</em> inside a blob, a POSIX filesystem,
+      or a transactional database, object storage is the wrong tool — see <a href="#limits">§11</a>.</div>
+  </section>
+
+  <!-- 2. ARCHITECTURE -->
+  <section id="arch">
+    <h2>2. Architecture: nodes, disks &amp; erasure sets</h2>
+    <p>A RustFS deployment is one or more <b>server nodes</b>, each owning some local <b>disks</b>
+      (directories). Unlike HDFS there is <b>no separate master/metadata server</b>: every node runs the
+      same binary, speaks the S3 API, and stores both object data and its metadata. A client can talk to
+      <b>any</b> node.</p>
+    <ul>
+      <li><b>Node</b> — one <code>rustfs</code> process, reachable on port <b>9000</b> (S3 API) and,
+        optionally, <b>9001</b> (web console). Any node can serve any request for the whole cluster.</li>
+      <li><b>Disk / volume</b> — a directory on that node's storage. RustFS writes coded fragments of
+        objects here, alongside a small per-object metadata file (<code>xl.meta</code>).</li>
+      <li><b>Erasure set</b> — a group of disks (drawn from across the nodes) over which each object is
+        split into data + parity <b>shards</b>. The set is the unit of durability: it can lose some of
+        its disks and still return every object.</li>
+    </ul>
+
+    <div class="fig">
+      <svg viewBox="0 0 720 260" role="img" aria-label="RustFS cluster architecture">
+        <rect x="20" y="108" width="120" height="46" rx="8" fill="#0d1a30" stroke="#38bdf8"/>
+        <text x="80" y="130" text-anchor="middle" class="tt">S3 client</text>
+        <text x="80" y="147" text-anchor="middle" class="lbl">mc / SDK</text>
+        <!-- nodes -->
+        <g>
+          <rect x="230" y="20"  width="200" height="60" rx="10" fill="#141d38" stroke="#a78bfa"/>
+          <text x="330" y="44" text-anchor="middle" class="tt">Node 1</text>
+          <text x="330" y="63" text-anchor="middle" class="lbl">S3 :9000 · disks</text>
+          <rect x="230" y="100" width="200" height="60" rx="10" fill="#141d38" stroke="#a78bfa"/>
+          <text x="330" y="124" text-anchor="middle" class="tt">Node 2</text>
+          <text x="330" y="143" text-anchor="middle" class="lbl">S3 :9000 · disks</text>
+          <rect x="230" y="180" width="200" height="60" rx="10" fill="#141d38" stroke="#a78bfa"/>
+          <text x="330" y="204" text-anchor="middle" class="tt">Node 3 … N</text>
+          <text x="330" y="223" text-anchor="middle" class="lbl">S3 :9000 · disks</text>
+        </g>
+        <!-- erasure set overlay -->
+        <rect x="470" y="30" width="230" height="200" rx="10" fill="none" stroke="#34d399" stroke-dasharray="5 4"/>
+        <text x="585" y="24" text-anchor="middle" class="lbl" fill="#34d399">one erasure set</text>
+        <g fill="#0d2a22" stroke="#34d399">
+          <rect x="490" y="46"  width="86" height="30" rx="5"/><rect x="596" y="46"  width="86" height="30" rx="5"/>
+          <rect x="490" y="92"  width="86" height="30" rx="5"/><rect x="596" y="92"  width="86" height="30" rx="5"/>
+          <rect x="490" y="138" width="86" height="30" rx="5"/><rect x="596" y="138" width="86" height="30" rx="5"/>
+          <rect x="490" y="184" width="86" height="30" rx="5"/><rect x="596" y="184" width="86" height="30" rx="5"/>
+        </g>
+        <text x="533" y="66"  text-anchor="middle" class="lbl">disk</text><text x="639" y="66"  text-anchor="middle" class="lbl">disk</text>
+        <text x="533" y="112" text-anchor="middle" class="lbl">disk</text><text x="639" y="112" text-anchor="middle" class="lbl">disk</text>
+        <text x="533" y="158" text-anchor="middle" class="lbl">disk</text><text x="639" y="158" text-anchor="middle" class="lbl">disk</text>
+        <text x="533" y="204" text-anchor="middle" class="lbl">disk</text><text x="639" y="204" text-anchor="middle" class="lbl">disk</text>
+        <line x1="140" y1="128" x2="228" y2="126" stroke="#38bdf8" stroke-width="2" marker-end="url(#a)"/>
+        <text x="150" y="118" class="lbl">S3 to any node</text>
+        <line x1="430" y1="130" x2="468" y2="130" stroke="#a78bfa" stroke-width="2" marker-end="url(#p)"/>
+        <defs>
+          <marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#38bdf8"/></marker>
+          <marker id="p" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#a78bfa"/></marker>
+        </defs>
+      </svg>
+      <div class="cap">Every node is equal and serves the whole cluster; objects are erasure-coded across
+        a set of disks drawn from the nodes. There is no single metadata master.</div>
+    </div>
+    <div class="note">A single node with several disks is enough to <em>erasure-code</em> data (Labs 2–5).
+      Spreading the set across several nodes (Lab 6) is what lets you also survive losing a whole
+      machine.</div>
+    <p class="pill">Hands-on: Labs 1 &amp; 6</p>
+  </section>
+
+  <!-- 3. OBJECTS -->
+  <section id="objects">
+    <h2>3. Objects, buckets &amp; keys</h2>
+    <p>The data model is deliberately tiny:</p>
+    <ul>
+      <li><b>Object</b> — an immutable blob of bytes plus metadata (content-type, user tags, an
+        <b>ETag</b> checksum). You replace it by uploading a new one under the same key.</li>
+      <li><b>Bucket</b> — a flat, named container for objects. Names are globally unique within the
+        deployment and must be <b>at least 3 characters</b>. Buckets carry policy: versioning,
+        lifecycle, access rules.</li>
+      <li><b>Key</b> — the object's full name within a bucket, e.g. <code>2026/07/report.parquet</code>.
+        The <code>/</code> characters are just part of the string — there are <b>no real
+        directories</b>. Tools <em>simulate</em> folders by grouping on the common prefix before a
+        <code>/</code>.</li>
+    </ul>
+    <div class="fig">
+      <svg viewBox="0 0 700 170" role="img" aria-label="Bucket, keys, objects">
+        <rect x="20" y="20" width="220" height="130" rx="10" fill="none" stroke="#a78bfa"/>
+        <text x="130" y="40" text-anchor="middle" class="tt">bucket: reports</text>
+        <rect x="40" y="56" width="180" height="26" rx="5" fill="#141d38" stroke="#22304d"/>
+        <text x="50" y="74" class="lbl">2026/07/a.parquet</text>
+        <rect x="40" y="88" width="180" height="26" rx="5" fill="#141d38" stroke="#22304d"/>
+        <text x="50" y="106" class="lbl">2026/07/b.parquet</text>
+        <rect x="40" y="120" width="180" height="26" rx="5" fill="#141d38" stroke="#22304d"/>
+        <text x="50" y="138" class="lbl">logo.png</text>
+        <text x="300" y="60" class="lbl">key = the whole string</text>
+        <text x="300" y="82" class="lbl">"2026/07/a.parquet"</text>
+        <text x="300" y="112" class="lbl">the "2026/07/" prefix is</text>
+        <text x="300" y="132" class="lbl">a display convenience,</text>
+        <text x="300" y="152" class="lbl">not a directory on disk</text>
+      </svg>
+      <div class="cap">A flat namespace: keys are opaque strings; "folders" are just shared prefixes.</div>
+    </div>
+    <p class="pill">Hands-on: Lab 1</p>
+  </section>
+
+  <!-- 4. ERASURE CODING -->
+  <section id="ec">
+    <h2>4. Erasure coding &amp; durability</h2>
+    <p>Simple systems get durability by <b>replication</b> — keep 3 full copies, pay 3× the storage.
+      Object stores like RustFS instead use <b>erasure coding</b> (Reed–Solomon), which buys the same
+      resilience for far less overhead.</p>
+    <p>An object (well, each part of it) is split into <b>K data shards</b> and <b>M parity shards</b>,
+      one per disk in the erasure set. Any <b>K of the K+M</b> shards are enough to rebuild the original
+      — so the set tolerates the loss of up to <b>M</b> disks. With <b>K=M</b> (RustFS's default for an
+      even disk count), that's <b>50%</b> storage overhead instead of 200%, and you can lose <em>half</em>
+      the disks.</p>
+
+    <div class="fig">
+      <svg viewBox="0 0 700 200" role="img" aria-label="Object split into data and parity shards">
+        <rect x="20" y="20" width="180" height="40" rx="6" fill="#0d1a30" stroke="#38bdf8"/>
+        <text x="110" y="45" text-anchor="middle" class="tt">object (1 MiB)</text>
+        <line x1="200" y1="40" x2="250" y2="40" stroke="#9fb0c9" stroke-dasharray="4 3" marker-end="url(#g2)"/>
+        <text x="330" y="30" text-anchor="middle" class="lbl">encode: 2 data + 2 parity</text>
+        <g>
+          <rect x="260" y="70" width="90" height="40" rx="6" fill="#141d38" stroke="#a78bfa"/>
+          <text x="305" y="95" text-anchor="middle">data 1</text>
+          <rect x="360" y="70" width="90" height="40" rx="6" fill="#141d38" stroke="#a78bfa"/>
+          <text x="405" y="95" text-anchor="middle">data 2</text>
+          <rect x="460" y="70" width="90" height="40" rx="6" fill="#0d2a22" stroke="#34d399"/>
+          <text x="505" y="95" text-anchor="middle">parity 1</text>
+          <rect x="560" y="70" width="90" height="40" rx="6" fill="#0d2a22" stroke="#34d399"/>
+          <text x="605" y="95" text-anchor="middle">parity 2</text>
+        </g>
+        <g fill="#0d1a30" stroke="#38bdf8">
+          <rect x="260" y="150" width="90" height="34" rx="5"/><rect x="360" y="150" width="90" height="34" rx="5"/>
+          <rect x="460" y="150" width="90" height="34" rx="5"/><rect x="560" y="150" width="90" height="34" rx="5"/>
+        </g>
+        <text x="305" y="172" text-anchor="middle" class="lbl">disk 0</text>
+        <text x="405" y="172" text-anchor="middle" class="lbl">disk 1</text>
+        <text x="505" y="172" text-anchor="middle" class="lbl">disk 2</text>
+        <text x="605" y="172" text-anchor="middle" class="lbl">disk 3</text>
+        <g stroke="#38bdf8" stroke-width="1.5" marker-end="url(#a2)">
+          <line x1="305" y1="110" x2="305" y2="148"/><line x1="405" y1="110" x2="405" y2="148"/>
+          <line x1="505" y1="110" x2="505" y2="148"/><line x1="605" y1="110" x2="605" y2="148"/>
+        </g>
+        <defs>
+          <marker id="a2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#38bdf8"/></marker>
+          <marker id="g2" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#9fb0c9"/></marker>
+        </defs>
+      </svg>
+      <div class="cap">One shard per disk. Any 2 of these 4 shards can reconstruct the object, so any 2
+        disks may fail. On disk each shard is a <code>part.N</code> file beside an <code>xl.meta</code>.</div>
+    </div>
+    <table>
+      <tr><th>Scheme</th><th>Storage overhead</th><th>Disks you can lose</th></tr>
+      <tr><td>3× replication</td><td>200%</td><td>2 (of the 3 copies)</td></tr>
+      <tr><td>Erasure 2+2 (4 disks)</td><td>100%</td><td>2</td></tr>
+      <tr><td>Erasure 8+4 (12 disks)</td><td>50%</td><td>4</td></tr>
+    </table>
+    <p class="pill">Hands-on: Lab 2</p>
+  </section>
+
+  <!-- 5. PATHS -->
+  <section id="paths">
+    <h2>5. The write &amp; read paths</h2>
+    <h3>Writing — encode then scatter</h3>
+    <p>A <code>PUT</code> lands on whichever node the client contacted. That node splits the object into
+      shards, computes the parity, and writes one shard to each disk in the erasure set (fanning out to
+      peer nodes as needed). Only once a <b>write quorum</b> of shards is safely on disk does the node
+      acknowledge success and return the object's <b>ETag</b>.</p>
+    <div class="fig">
+      <svg viewBox="0 0 700 140" role="img" aria-label="Write path: encode and scatter shards">
+        <rect x="20" y="48" width="110" height="44" rx="8" fill="#0d1a30" stroke="#38bdf8"/>
+        <text x="75" y="74" text-anchor="middle" class="tt">Client</text>
+        <rect x="200" y="44" width="150" height="52" rx="8" fill="#141d38" stroke="#a78bfa"/>
+        <text x="275" y="66" text-anchor="middle">receiving node</text>
+        <text x="275" y="84" text-anchor="middle" class="lbl">encode + parity</text>
+        <g fill="#0d2a22" stroke="#34d399">
+          <rect x="440" y="10" width="110" height="26" rx="5"/><rect x="440" y="44" width="110" height="26" rx="5"/>
+          <rect x="440" y="78" width="110" height="26" rx="5"/><rect x="440" y="112" width="110" height="22" rx="5"/>
+        </g>
+        <text x="495" y="27"  text-anchor="middle" class="lbl">shard→disk 0</text>
+        <text x="495" y="61"  text-anchor="middle" class="lbl">shard→disk 1</text>
+        <text x="495" y="95"  text-anchor="middle" class="lbl">shard→disk 2</text>
+        <text x="495" y="129" text-anchor="middle" class="lbl">shard→disk 3</text>
+        <line x1="130" y1="70" x2="198" y2="70" stroke="#38bdf8" stroke-width="2" marker-end="url(#c1)"/>
+        <text x="150" y="40" class="lbl">PUT object</text>
+        <g stroke="#34d399" stroke-width="1.5" marker-end="url(#g1)">
+          <line x1="350" y1="60" x2="438" y2="23"/><line x1="350" y1="66" x2="438" y2="57"/>
+          <line x1="350" y1="74" x2="438" y2="91"/><line x1="350" y1="82" x2="438" y2="121"/>
+        </g>
+        <defs>
+          <marker id="c1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#38bdf8"/></marker>
+          <marker id="g1" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#34d399"/></marker>
+        </defs>
+      </svg>
+      <div class="cap">The receiving node encodes the object and writes one shard per disk; success is
+        returned only after a quorum is durable.</div>
+    </div>
+    <h3>Reading — gather any K shards, decode</h3>
+    <p>A <code>GET</code> reads shards from the fastest-responding disks. As soon as any <b>K</b> shards
+      arrive, the node decodes the original bytes and streams them back — it doesn't need to wait for
+      slow or dead disks. This is why a read still succeeds after a disk (or a whole node) is lost.</p>
+    <p class="pill">Hands-on: Labs 2 &amp; 3</p>
+  </section>
+
+  <!-- 6. FAULT TOLERANCE -->
+  <section id="fault">
+    <h2>6. Fault tolerance &amp; self-healing</h2>
+    <p>Because any <b>K</b> shards reconstruct an object, losing up to <b>M</b> disks in a set loses
+      <em>no data</em> — reads transparently decode from the survivors. But a degraded set has less
+      headroom, so RustFS <b>heals</b>: it rebuilds the missing shards onto healthy disks to restore full
+      redundancy.</p>
+    <div class="fig">
+      <svg viewBox="0 0 700 170" role="img" aria-label="Disk loss and healing">
+        <g fill="#0d2a22" stroke="#34d399">
+          <rect x="40"  y="60" width="120" height="48" rx="8"/>
+          <rect x="190" y="60" width="120" height="48" rx="8"/>
+          <rect x="490" y="60" width="120" height="48" rx="8"/>
+        </g>
+        <rect x="340" y="60" width="120" height="48" rx="8" fill="#2a0d0d" stroke="#f87171"/>
+        <text x="100" y="89" text-anchor="middle" class="lbl">disk 0 ✓</text>
+        <text x="250" y="89" text-anchor="middle" class="lbl">disk 1 ✓</text>
+        <text x="400" y="89" text-anchor="middle" class="lbl" fill="#f87171">disk 2 ✗ lost</text>
+        <text x="550" y="89" text-anchor="middle" class="lbl">disk 3 ✓</text>
+        <text x="350" y="30" text-anchor="middle" class="lbl">read still works: decode from any K survivors</text>
+        <line x1="250" y1="112" x2="390" y2="140" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#c3)"/>
+        <line x1="550" y1="112" x2="410" y2="140" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#c3)"/>
+        <rect x="330" y="140" width="140" height="24" rx="5" fill="#141d38" stroke="#38bdf8"/>
+        <text x="400" y="157" text-anchor="middle" class="lbl" fill="#38bdf8">heal: rebuild shard</text>
+        <defs><marker id="c3" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#38bdf8"/></marker></defs>
+      </svg>
+      <div class="cap">A lost shard is recomputed from the survivors and rewritten — automatically in the
+        background, or on demand with <code>mc admin heal</code>.</div>
+    </div>
+    <div class="warn note">Durability has a limit: lose <b>more than M</b> disks in one set before healing
+      finishes and objects in that set become unreadable. More parity (larger M) buys more headroom at
+      the cost of more storage.</div>
+    <p class="pill">Hands-on: Lab 3</p>
+  </section>
+
+  <!-- 7. METADATA -->
+  <section id="meta">
+    <h2>7. Metadata &amp; consistency</h2>
+    <p>RustFS has <b>no central metadata database</b>. Each object's metadata — its size, ETag,
+      content-type, user tags, version id, and the erasure layout needed to reassemble it — lives right
+      next to its shards in a small <code>xl.meta</code> file on each disk of the set. Listing a bucket
+      means scanning these entries across the disks.</p>
+    <div class="fig">
+      <svg viewBox="0 0 700 130" role="img" aria-label="Per-object metadata on each disk">
+        <g>
+          <rect x="30"  y="30" width="150" height="70" rx="8" fill="#141d38" stroke="#22304d"/>
+          <rect x="200" y="30" width="150" height="70" rx="8" fill="#141d38" stroke="#22304d"/>
+          <rect x="370" y="30" width="150" height="70" rx="8" fill="#141d38" stroke="#22304d"/>
+          <rect x="540" y="30" width="130" height="70" rx="8" fill="#141d38" stroke="#22304d"/>
+        </g>
+        <g class="lbl" text-anchor="middle">
+          <text x="105" y="20">disk 0</text><text x="275" y="20">disk 1</text>
+          <text x="445" y="20">disk 2</text><text x="605" y="20">disk 3</text>
+        </g>
+        <g fill="#0d2a22" stroke="#34d399"><rect x="45" y="46" width="120" height="20" rx="4"/>
+          <rect x="215" y="46" width="120" height="20" rx="4"/><rect x="385" y="46" width="120" height="20" rx="4"/>
+          <rect x="552" y="46" width="106" height="20" rx="4"/></g>
+        <g class="lbl" text-anchor="middle" fill="#34d399">
+          <text x="105" y="61">part.1 (shard)</text><text x="275" y="61">part.1</text>
+          <text x="445" y="61">part.1</text><text x="605" y="61">part.1</text></g>
+        <g fill="#0d1a30" stroke="#a78bfa"><rect x="45" y="72" width="120" height="20" rx="4"/>
+          <rect x="215" y="72" width="120" height="20" rx="4"/><rect x="385" y="72" width="120" height="20" rx="4"/>
+          <rect x="552" y="72" width="106" height="20" rx="4"/></g>
+        <g class="lbl" text-anchor="middle" fill="#c4b5fd">
+          <text x="105" y="87">xl.meta</text><text x="275" y="87">xl.meta</text>
+          <text x="445" y="87">xl.meta</text><text x="605" y="87">xl.meta</text></g>
+      </svg>
+      <div class="cap">Data and its metadata are co-located: every disk in the set holds this object's
+        shard plus a copy of its <code>xl.meta</code>. No separate metadata server to lose.</div>
+    </div>
+    <p>Writes are <b>atomic per object</b>: an upload only becomes visible once its quorum is committed,
+      so a reader never sees a half-written object. A successful <code>PUT</code> is immediately readable
+      (read-after-write consistency).</p>
+    <p class="pill">Hands-on: Labs 2 &amp; 4</p>
+  </section>
+
+  <!-- 8. INTERFACES -->
+  <section id="interfaces">
+    <h2>8. Interfaces: the S3 API, the console &amp; mc</h2>
+    <p>Everything is the <b>S3 HTTP API</b> underneath. Three common ways to drive it:</p>
+    <ul>
+      <li><b>The web console</b> (port <b>9001</b>) — browse buckets, upload/download, manage users and
+        policies, all in a browser.</li>
+      <li><b>The <code>mc</code> client</b> — MinIO's command-line client. Because RustFS implements the
+        S3 <em>and</em> MinIO admin APIs, <code>mc</code> drives both everyday and admin tasks:</li>
+    </ul>
+    <pre><code>mc alias set rfs http://localhost:9000 rustfsadmin rustfsadmin
+mc mb   rfs/data                       # make a bucket
+mc cp   report.parquet rfs/data/       # upload an object
+mc ls   rfs/data                       # list
+mc cat  rfs/data/report.parquet        # stream it back
+mc stat rfs/data/report.parquet        # size, ETag, metadata
+mc admin heal rfs                      # repair after a disk loss
+mc admin user add rfs alice s3cr3tkey  # manage identities</code></pre>
+    <li style="list-style:none"><b>Any S3 SDK</b> — boto3, the AWS CLI, DuckDB's httpfs, Spark, etc.,
+      all work by pointing the endpoint at RustFS and using path-style addressing.</li>
+    <pre><code># The AWS CLI, unmodified, against RustFS:
+aws --endpoint-url http://localhost:9000 s3 ls s3://data/</code></pre>
+    <p class="pill">Hands-on: Labs 1, 5 &amp; 8</p>
+  </section>
+
+  <!-- 9. FEATURES -->
+  <section id="features">
+    <h2>9. Versioning, lifecycle &amp; policies</h2>
+    <div class="cards">
+      <div class="card"><b>Versioning.</b> Turn it on per bucket and every overwrite or delete keeps the
+        previous object as an immutable <b>version</b>. You can list versions, read an old one by its
+        version-id, or "undo" a delete — a safety net against mistakes and ransomware.</div>
+      <div class="card"><b>Lifecycle (ILM).</b> Rules expire or transition objects automatically —
+        e.g. "delete anything under <code>logs/</code> older than 30 days", or "expire noncurrent
+        versions after 7 days" — so buckets don't grow without bound.</div>
+      <div class="card"><b>Policies &amp; users.</b> An IAM-style model: create users/access keys and
+        attach JSON <b>policies</b> (built-ins: <code>readonly</code>, <code>readwrite</code>,
+        <code>writeonly</code>). A key only gets the actions its policy allows.</div>
+      <div class="card"><b>Anonymous / public access.</b> A bucket policy can grant unauthenticated
+        <code>download</code>, turning a bucket into a public static-file host — or keep everything
+        private by default.</div>
+    </div>
+    <p class="pill">Hands-on: Labs 4 &amp; 7</p>
+  </section>
+
+  <!-- 10. SCALE -->
+  <section id="scale">
+    <h2>10. Distributed deployment &amp; scaling out</h2>
+    <p>A <b>single node with multiple disks</b> already erasure-codes data and survives disk failure —
+      but the machine itself is a single point of failure. A <b>distributed</b> deployment runs several
+      nodes and stripes each erasure set <em>across</em> them, so an object survives losing a whole
+      node.</p>
+    <ul>
+      <li>Every node is given the <b>same list of all disks</b> in the cluster (as
+        <code>http://nodeN:9000/data</code> URLs), so each one knows the full topology. There is no
+        elected leader — any node can coordinate any request.</li>
+      <li>Nodes authenticate to each other for internode RPC; with shared credentials this is derived
+        from a shared <b>RPC secret</b>.</li>
+      <li>Grow capacity by adding a new <b>pool</b> of nodes/disks to the cluster; new writes spread onto
+        it.</li>
+    </ul>
+    <div class="fig">
+      <svg viewBox="0 0 700 180" role="img" aria-label="Distributed erasure set across four nodes">
+        <g class="lbl" text-anchor="middle">
+          <text x="90" y="24">Node 1</text><text x="255" y="24">Node 2</text>
+          <text x="430" y="24">Node 3</text><text x="600" y="24">Node 4</text>
+        </g>
+        <g fill="#141d38" stroke="#a78bfa">
+          <rect x="30" y="34" width="120" height="46" rx="8"/><rect x="195" y="34" width="120" height="46" rx="8"/>
+          <rect x="370" y="34" width="120" height="46" rx="8"/><rect x="540" y="34" width="120" height="46" rx="8"/>
+        </g>
+        <rect x="20" y="110" width="660" height="52" rx="10" fill="none" stroke="#34d399" stroke-dasharray="5 4"/>
+        <text x="350" y="104" text-anchor="middle" class="lbl" fill="#34d399">one erasure set striped across all four nodes</text>
+        <g fill="#0d2a22" stroke="#34d399">
+          <rect x="60"  y="124" width="70" height="26" rx="5"/><rect x="225" y="124" width="70" height="26" rx="5"/>
+          <rect x="400" y="124" width="70" height="26" rx="5"/><rect x="570" y="124" width="70" height="26" rx="5"/>
+        </g>
+        <g class="lbl" text-anchor="middle">
+          <text x="95" y="141">shard</text><text x="260" y="141">shard</text>
+          <text x="435" y="141">shard</text><text x="605" y="141">shard</text></g>
+        <g stroke="#a78bfa" stroke-width="1.5"><line x1="90" y1="80" x2="95" y2="122"/><line x1="255" y1="80" x2="260" y2="122"/>
+          <line x1="430" y1="80" x2="435" y2="122"/><line x1="600" y1="80" x2="605" y2="122"/></g>
+      </svg>
+      <div class="cap">With one shard per node, the object survives an entire node going dark — the read
+        decodes from the other three.</div>
+    </div>
+    <div class="note">In these labs a distributed cluster's nodes start with a <code>restart</code> policy:
+      on boot each node needs its peers' hostnames to resolve, so they retry until all are up and the
+      cluster converges.</div>
+    <p class="pill">Hands-on: Lab 6</p>
+  </section>
+
+  <!-- 11. LIMITS -->
+  <section id="limits">
+    <h2>11. Limitations: when NOT to use object storage</h2>
+    <table>
+      <tr><th>Anti-pattern</th><th>Why it hurts</th></tr>
+      <tr><td><b>Random in-place edits</b></td><td>Objects are immutable — you replace the whole object,
+        you don't patch bytes inside it. Use a filesystem or database for mutable data.</td></tr>
+      <tr><td><b>POSIX filesystem semantics</b></td><td>No atomic rename, no directories, no file locks,
+        no <code>mmap</code>. Don't point a program that expects a real FS at an S3 bucket.</td></tr>
+      <tr><td><b>A database's storage engine</b></td><td>Per-operation HTTP latency (ms, not µs) and no
+        block-level access make object storage a poor fit for an OLTP database's hot path.</td></tr>
+      <tr><td><b>Huge numbers of tiny objects</b></td><td>Per-object overhead (an <code>xl.meta</code>
+        per shard, a round trip per request) makes millions of 1&nbsp;KB objects inefficient. Pack them
+        (tar, Parquet) instead.</td></tr>
+      <tr><td><b>Strong cross-object transactions</b></td><td>There are no multi-object ACID transactions;
+        each object operation stands alone.</td></tr>
+    </table>
+  </section>
+
+  <!-- 12. LAKEHOUSE -->
+  <section id="lakehouse">
+    <h2>12. Table formats &amp; the lakehouse</h2>
+    <p class="lead">Raw Parquet in a bucket (§8) is a <b>data lake</b>. Add a <b>table format</b> and a
+      <b>catalog</b> on top and you get a <b>lakehouse</b> — database-like tables (ACID, time travel,
+      schema evolution) whose bytes still live as objects on RustFS.</p>
+    <p>Object storage gives durability and scale but no notion of a "table": no atomic multi-file commit,
+      no row-level update, no schema history. <b>Open table formats</b> — <b>Apache Iceberg</b>,
+      <b>Delta Lake</b>, <b>Apache Hudi</b> — add exactly that, as a layer of metadata files sitting
+      beside the Parquet data:</p>
+    <ul>
+      <li><b>Atomic commits</b> — a write publishes a new <b>snapshot</b>/version by swapping a metadata
+        pointer, so readers never see a half-written table (real `UPDATE`/`DELETE`/`MERGE` on immutable
+        objects).</li>
+      <li><b>Time travel</b> — every commit is retained, so you can read the table as of any past
+        version.</li>
+      <li><b>Schema evolution</b> — add/rename/drop columns without rewriting data.</li>
+    </ul>
+    <p>A <b>catalog</b> — here the <b>Hive Metastore</b> (backed by Postgres) — maps a table name to its
+      <b>schema and location</b>. It stores <em>no data</em>; any engine that speaks the catalog (Spark,
+      Trino, Flink) resolves the name and reads the files directly from RustFS.</p>
+
+    <div class="fig">
+      <svg viewBox="0 0 720 210" role="img" aria-label="Lakehouse layers on RustFS">
+        <rect x="250" y="10" width="220" height="40" rx="8" fill="#0d1a30" stroke="#38bdf8"/>
+        <text x="360" y="30" text-anchor="middle" class="tt">Query engine</text>
+        <text x="360" y="44" text-anchor="middle" class="lbl">Spark · Trino · Flink</text>
+        <rect x="40" y="80" width="200" height="46" rx="8" fill="#241f0d" stroke="#fbbf24"/>
+        <text x="140" y="100" text-anchor="middle" class="tt" fill="#fbbf24">Catalog</text>
+        <text x="140" y="116" text-anchor="middle" class="lbl" fill="#fbbf24">Hive Metastore + Postgres</text>
+        <text x="140" y="140" text-anchor="middle" class="lbl">schema + location (no data)</text>
+        <rect x="280" y="80" width="400" height="46" rx="8" fill="#141d38" stroke="#a78bfa"/>
+        <text x="480" y="100" text-anchor="middle" class="tt">Table format metadata</text>
+        <text x="480" y="116" text-anchor="middle" class="lbl">Iceberg · Delta <code>_delta_log</code> · Hudi <code>.hoodie</code></text>
+        <rect x="120" y="160" width="480" height="42" rx="8" fill="#0d2a22" stroke="#34d399"/>
+        <text x="360" y="184" text-anchor="middle" class="tt" fill="#34d399">RustFS — Parquet data + metadata as S3 objects</text>
+        <line x1="360" y1="50" x2="360" y2="78" stroke="#38bdf8" stroke-width="2" marker-end="url(#c)"/>
+        <line x1="240" y1="103" x2="278" y2="103" stroke="#9fb0c9" stroke-dasharray="4 3"/>
+        <line x1="480" y1="126" x2="420" y2="158" stroke="#a78bfa" stroke-width="2" marker-end="url(#p)"/>
+        <line x1="180" y1="126" x2="260" y2="158" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="4 3"/>
+        <defs>
+          <marker id="c" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#38bdf8"/></marker>
+          <marker id="p" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#a78bfa"/></marker>
+        </defs>
+      </svg>
+      <div class="cap">The engine asks the catalog for schema + location, then reads the table-format
+        metadata and Parquet straight from RustFS. Storage and compute are fully decoupled.</div>
+    </div>
+
+    <table>
+      <tr><th>Format</th><th>Signature idea (in these labs)</th></tr>
+      <tr><td><b>Iceberg</b></td><td>Snapshots &amp; <code>VERSION AS OF</code> time travel; hidden
+        partitioning; schema evolution</td></tr>
+      <tr><td><b>Delta Lake</b></td><td>The <code>_delta_log</code> transaction log; <code>MERGE</code>;
+        <code>DESCRIBE HISTORY</code></td></tr>
+      <tr><td><b>Apache Hudi</b></td><td>Primary-key <b>upserts</b> (dedupe on the key); <b>incremental
+        queries</b> since a commit</td></tr>
+    </table>
+    <p class="pill">Hands-on: Labs 9–12</p>
+  </section>
+
+  <!-- 13. LAB MAP -->
+  <section id="labmap">
+    <h2>13. Concept → Lab map</h2>
+    <p>Each lab makes one set of these ideas tangible. Start each with <code>make up</code>, run
+      <code>make demo</code>, then prove it with <code>make verify</code>.</p>
+    <table>
+      <tr><th>Lab</th><th>Concepts it demonstrates</th></tr>
+      <tr><td><b>Lab 1</b> — Single-node basics</td><td>Nodes &amp; the S3 API (§2), objects/buckets/keys
+        (§3), the console &amp; <code>mc</code> (§8)</td></tr>
+      <tr><td><b>Lab 2</b> — Erasure coding</td><td>Erasure sets (§2), data + parity shards &amp;
+        durability math (§4), the write path &amp; <code>xl.meta</code> (§5, §7)</td></tr>
+      <tr><td><b>Lab 3</b> — Disk failure &amp; healing</td><td>Reading from survivors, the durability
+        limit, <code>mc admin heal</code> (§6)</td></tr>
+      <tr><td><b>Lab 4</b> — Versioning &amp; lifecycle</td><td>Bucket versioning, noncurrent versions,
+        ILM expiry rules (§9)</td></tr>
+      <tr><td><b>Lab 5</b> — S3 API features</td><td>Multipart upload, presigned URLs, object tags, range
+        GET (§5, §8)</td></tr>
+      <tr><td><b>Lab 6</b> — Distributed cluster</td><td>Multi-node erasure sets, node-loss availability,
+        cluster convergence (§10)</td></tr>
+      <tr><td><b>Lab 7</b> — IAM &amp; policies</td><td>Users, access keys, policies, anonymous/public
+        access (§9)</td></tr>
+      <tr><td><b>Lab 8</b> — Data-lake integration</td><td>RustFS as an S3 backend; querying Parquet in
+        place with an S3 SDK (§8)</td></tr>
+      <tr><td><b>Lab 9</b> — Apache Iceberg</td><td>Iceberg tables via a Hive catalog: ACID, snapshots,
+        time travel, schema evolution (§12)</td></tr>
+      <tr><td><b>Lab 10</b> — Delta Lake</td><td>Delta transaction log, <code>MERGE</code>, time travel
+        (§12)</td></tr>
+      <tr><td><b>Lab 11</b> — Apache Hudi</td><td>Primary-key upserts, incremental queries, the Hudi
+        timeline (§12)</td></tr>
+      <tr><td><b>Lab 12</b> — Hive Metastore catalog</td><td>The catalog as schema + location; managed vs
+        external; data stays on RustFS (§12)</td></tr>
+    </table>
+    <footer>
+      Built for the <b>derust</b> project · fully offline (no external assets) · facts follow the RustFS
+      architecture and the S3 / erasure-coding (Reed–Solomon) storage model. Diagrams are simplified for
+      clarity.
+    </footer>
+  </section>
+</main>
+</div>
+</body>
+</html>

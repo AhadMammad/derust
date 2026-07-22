@@ -1,0 +1,29 @@
+# Lab 2 — one RustFS node with four disks, so objects are erasure-coded across them.
+# The four "disks" are four directories under a single named volume.
+
+name: derust-lab2
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: derust-lab2-rustfs
+    hostname: rustfs
+    env_file:
+      - ./rustfs.env
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - data:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab2-mc
+    depends_on:
+      - rustfs
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@rustfs:9000
+
+volumes:
+  data:

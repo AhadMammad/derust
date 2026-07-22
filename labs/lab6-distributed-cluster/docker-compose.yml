@@ -1,0 +1,59 @@
+# Lab 6 — a four-node distributed RustFS cluster. Every node runs the same image and
+# config (via the YAML anchor below); each owns one disk, and the erasure set is
+# striped across all four so an object survives losing a whole node.
+#
+# restart: on-failure is essential — at boot each node needs its peers' hostnames to
+# resolve. Nodes that start first crash and retry until all four are up and converge.
+
+name: derust-lab6
+
+x-rustfs: &rustfs
+  image: rustfs/rustfs:latest
+  restart: on-failure
+  env_file:
+    - ./rustfs.env
+
+services:
+  node1:
+    <<: *rustfs
+    container_name: derust-lab6-node1
+    hostname: node1
+    ports:
+      - "9000:9000"   # S3 API (any node serves the whole cluster; we expose one)
+      - "9001:9001"   # web console
+    volumes:
+      - node1:/data
+  node2:
+    <<: *rustfs
+    container_name: derust-lab6-node2
+    hostname: node2
+    volumes:
+      - node2:/data
+  node3:
+    <<: *rustfs
+    container_name: derust-lab6-node3
+    hostname: node3
+    volumes:
+      - node3:/data
+  node4:
+    <<: *rustfs
+    container_name: derust-lab6-node4
+    hostname: node4
+    volumes:
+      - node4:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab6-mc
+    depends_on:
+      - node1
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      # Talk to node1, but it serves data for the whole cluster.
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@node1:9000
+
+volumes:
+  node1:
+  node2:
+  node3:
+  node4:

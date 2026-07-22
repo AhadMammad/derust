@@ -1,0 +1,32 @@
+# Lab 1 — the smallest possible RustFS deployment: one node, one disk.
+# A companion "mc" container (the MinIO client) is preconfigured to talk to it,
+# so every demo/verify command runs `mc` against a real, running S3 server.
+
+name: derust-lab1
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: derust-lab1-rustfs
+    hostname: rustfs
+    env_file:
+      - ./rustfs.env
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - data:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab1-mc
+    depends_on:
+      - rustfs
+    # Keep the client alive so we can `docker compose exec` into it.
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      # MC_HOST_<alias> preconfigures an alias with no `mc alias set` needed.
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@rustfs:9000
+
+volumes:
+  data:

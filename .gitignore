@@ -1,0 +1,10 @@
+# Local scratch produced by demos/verification
+**/tmp/
+*.local
+.DS_Store
+
+# Jupyter checkpoints created in the lakehouse labs' mounted notebooks/ dirs
+**/.ipynb_checkpoints/
+
+# Lecturer notes — teaching material, kept local (not shipped with the labs)
+lecturer-notes/

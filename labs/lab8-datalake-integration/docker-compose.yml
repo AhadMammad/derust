@@ -1,0 +1,41 @@
+# Lab 8 — one node, one disk, used as an S3 data lake. A DuckDB container queries
+# Parquet objects stored in RustFS directly over the S3 API. A companion 'mc'
+# container loads the data.
+
+name: derust-lab8
+
+services:
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: derust-lab8-rustfs
+    hostname: rustfs
+    env_file:
+      - ./rustfs.env
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # web console
+    volumes:
+      - data:/data
+
+  mc:
+    image: minio/mc:latest
+    container_name: derust-lab8-mc
+    depends_on:
+      - rustfs
+    # Keep the client alive so we can `docker compose exec` into it.
+    entrypoint: ["sh", "-c", "sleep infinity"]
+    environment:
+      # MC_HOST_<alias> preconfigures an alias with no `mc alias set` needed.
+      - MC_HOST_rfs=http://rustfsadmin:rustfsadmin@rustfs:9000
+
+  duckdb:
+    image: davidgasquez/duckdb:latest
+    container_name: derust-lab8-duckdb
+    depends_on:
+      - rustfs
+    # Keep it alive so we can run queries via `docker compose exec`.
+    entrypoint: ["sh", "-c", "sleep infinity"]
+
+volumes:
+  data:
+
